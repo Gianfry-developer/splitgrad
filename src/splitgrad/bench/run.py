@@ -128,6 +128,7 @@ def _environment_info(torch) -> dict[str, Any]:
             info["npu"] = runtime().name
     except Exception as exc:  # pragma: no cover
         info["npu_error"] = repr(exc)
+    info.update(_git_info())
     for module in ("torchvision", "numpy", "mlflow", "aie"):
         with contextlib.suppress(Exception):
             info[module] = __import__(module).__version__
@@ -148,6 +149,25 @@ def _make_loaders(spec, args, torch):
         DataLoader(train, batch_size=args.batch_size, shuffle=True, generator=generator, **common),
         DataLoader(test, batch_size=args.eval_batch_size, shuffle=False, **common),
     )
+
+
+def _git_info() -> dict:
+    """Commit of the code that produced a run, and whether it had local changes."""
+    import subprocess
+
+    def git(*cmd: str) -> str:
+        return subprocess.run(
+            ["git", *cmd], cwd=REPO, capture_output=True, text=True, timeout=10, check=True
+        ).stdout.strip()
+
+    try:
+        return {
+            "git_commit": git("rev-parse", "HEAD"),
+            "git_branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no")),
+        }
+    except Exception:  # no git, or not a checkout
+        return {}
 
 
 def train_and_log(args, mlflow) -> None:
@@ -181,7 +201,10 @@ def train_and_log(args, mlflow) -> None:
     mlflow.log_param("num_parameters", n_params)
 
     if cfg.backend == "npu":
-        backend = NpuBackend() if cfg.min_flops is None else NpuBackend(min_flops=cfg.min_flops)
+        npu_kwargs = {"conv_zero_copy": cfg.zero_copy}
+        if cfg.min_flops is not None:
+            npu_kwargs["min_flops"] = cfg.min_flops
+        backend = NpuBackend(**npu_kwargs)
     elif cfg.backend == "none":
         backend = None  # native PyTorch baseline: nothing intercepted
     else:
