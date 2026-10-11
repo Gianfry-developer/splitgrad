@@ -1,0 +1,18 @@
+splitgrad
+Copyright 2026 Gianfranco Semeraro
+
+This product includes software developed by Gianfranco Semeraro as part of
+the splitgrad project.
+
+Redistributions and derivative works must retain this NOTICE file and give
+credit to "splitgrad by Gianfranco Semeraro", as required by Section 4(d) of
+the Apache License, Version 2.0.
+
+-------------------------------------------------------------------------------
+Third-party components
+
+src/splitgrad/kernels/_vendor/whole_array.py
+  From Xilinx/mlir-aie v1.4.4
+  (programming_examples/basic/matrix_multiplication/whole_array/whole_array.py)
+  Copyright (C) 2024-2026 Advanced Micro Devices, Inc.
+  Licensed under the Apache License, Version 2.0 WITH LLVM-exception.

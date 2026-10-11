@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "splitgrad"
+version = "0.1.0.dev0"
+description = "Heterogeneous training on top of PyTorch: forward pass on the AMD NPU, backward pass on GPU/CPU."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Gianfranco Semeraro" }]
+requires-python = ">=3.11"
+dependencies = ["torch>=2.4"]
+keywords = ["pytorch", "npu", "xdna", "ryzen-ai", "training", "heterogeneous"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+examples = ["torchvision"]
+bench = ["torchvision", "mlflow>=3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["npu: requires a real AMD NPU (run with: pytest -m npu)"]
+addopts = "-m 'not npu'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["src/splitgrad/kernels/_vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Derived from AMD's design: keep its long assertion message as written.
+"src/splitgrad/kernels/batched_matmul.py" = ["E501"]
