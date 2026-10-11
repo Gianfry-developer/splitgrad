@@ -14,7 +14,7 @@ dist/
 # NPU build artifacts, datasets, models (regenerated or downloaded, never committed)
 *.xclbin
 insts*.bin
-data/
+/data/
 *.pt
 *.safetensors
 
