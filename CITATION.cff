@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use splitgrad, please cite it as below."
+title: "splitgrad: heterogeneous training with the forward pass on the AMD NPU and the backward pass on GPU/CPU"
+type: software
+authors:
+  - given-names: Gianfranco
+    family-names: Semeraro
+license: Apache-2.0
+version: 0.1.0.dev0
+date-released: 2026-10-08
+keywords:
+  - pytorch
+  - npu
+  - xdna
+  - ryzen-ai
+  - heterogeneous-training
