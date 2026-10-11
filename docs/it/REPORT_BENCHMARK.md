@@ -445,6 +445,31 @@ element-wise trasferisce tanti dati quanti ne calcola: sulla NPU conviene solo s
 
 ---
 
+## 6bis. Aggiornamento: percorso dedicato delle convoluzioni (11 ottobre 2026)
+
+Realizzato l'intervento n. 1 + 2 del §6 (ADR 0010): bf16 prima dell'im2col, blocchi
+allineati alle immagini, double buffering, tile scelti per numero di canali,
+zero-copy GPU→NPU sulla memoria condivisa dell'APU. Misure a regime (seconda epoca,
+100 batch, ResNet-18 / CIFAR-10):
+
+| Configurazione | s/passo prima | s/passo dopo | test set prima (s) | dopo (s) |
+|---|---:|---:|---:|---:|
+| `gpu` (riferimento) | 0,49 | 0,50 | 11,0 | 6,2 |
+| `npu+gpu` | 1,72 | **0,75** | 97,0 | **19,4** |
+| `npu+gpu-pipelined` | 1,73 | 0,75 | 95,0 | 20,5 |
+| `npu-all+gpu` | 1,83 | 0,76 | 100,6 | 20,6 |
+| `cpu` (riferimento) | 1,17 | 1,48* | 26,9 | 31,4 |
+| `npu+cpu` | 2,19 | 1,59 | 113,4 | 50,6 |
+| `npu-all+cpu` | 2,23 | 1,53 | 106,1 | 48,1 |
+
+\* In questa sessione la CPU è risultata più lenta del 27% rispetto alla suite.
+
+Il forward di ResNet-18 scende da 1032 a 274 ms; il training con NPU passa da 3,5× a
+1,5× il tempo della GPU nativa. Il pipelining non porta più vantaggi: le copie GPU del
+percorso zero-copy e le sincronizzazioni del thread del forward si serializzano con
+il backward sulla stessa coda GPU. Le tabelle del §3 restano quelle della suite
+originale finché le run ResNet-18 non vengono rieseguite.
+
 ## 7. Quale set-up usare oggi
 
 | Esigenza | Set-up consigliato |

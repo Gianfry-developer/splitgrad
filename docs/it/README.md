@@ -600,8 +600,10 @@ NPU vera e calcolo esatto fp32 coincidono entro il rumore tra esecuzioni.
 - `bmm` con batch è un solo lancio NPU, ma l'attention con tante teste piccole
   conviene comunque sulla GPU, ed è quello che la soglia `min_flops` decide da
   sola.
-- Le convoluzioni sulla NPU passano da im2col sull'host: è il collo di bottiglia
-  principale sulle CNN grandi (vedi il report, §6).
+- Le convoluzioni sulla NPU usano un percorso dedicato (`kernels/conv.py`, ADR 0010):
+  su PyTorch ROCm la GPU scrive direttamente nei buffer della NPU (zero-copy).
+  ResNet-18: forward da 1032 a 274 ms, passo di training da 1,72 a 0,75 s
+  (GPU nativa 0,50 s). Report, §6bis.
 - La prima compilazione di ogni forma costa ~2,5 s.
 - Linux non è ancora verificato sull'hardware: la procedura è nel piano (fase
   F14, chiavetta USB).
