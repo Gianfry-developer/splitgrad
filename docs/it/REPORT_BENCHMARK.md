@@ -468,7 +468,70 @@ Il forward di ResNet-18 scende da 1032 a 274 ms; il training con NPU passa da 3,
 1,5× il tempo della GPU nativa. Il pipelining non porta più vantaggi: le copie GPU del
 percorso zero-copy e le sincronizzazioni del thread del forward si serializzano con
 il backward sulla stessa coda GPU. Le tabelle del §3 restano quelle della suite
-originale finché le run ResNet-18 non vengono rieseguite.
+originale; le run rifatte sono nel §6ter.
+
+## 6ter. Campagna di verifica conv-v2 (11-12 ottobre 2026)
+
+Tutti gli esperimenti toccati dal nuovo percorso delle convoluzioni sono stati
+rifatti con run **complete** (15 epoche, train e test interi, limite 5 h), da un
+unico commit pulito (`4a8c477`, registrato in ogni run), con lo script
+`benchmarks/campaign_conv_v2.py`. 30 run su 30 completate, nessun errore.
+Suite MLflow: `conv-v2`, `conv-v2-seed1`, `conv-v2-seed2`, `conv-v2-ablation`,
+`conv-v2-energy`, `conv-v2-check`.
+
+### ResNet-18: secondi per epoca e accuratezza finale
+
+| Configurazione | CIFAR-10 prima → dopo | acc. | CIFAR-100 prima → dopo | acc. |
+|---|---:|---:|---:|---:|
+| `gpu` (controllo) | 193 → 196 | 91,02 | 195 (non rifatta) | 68,44 |
+| `cpu` (controllo) | 456 → 446 | 91,02 | 459 (non rifatta) | 68,78 |
+| `npu+gpu` | 672 → **272** (2,47×) | 90,93 | 669 → **269** (2,49×) | 67,78 |
+| `npu+gpu-pipelined` | 675 → 292 (2,31×) | 90,05 | 680 → 306 (2,22×) | 66,52 |
+| `npu-all+gpu` | 715 → 291 (2,46×) | 91,18 | 697 → 285 (2,45×) | 68,33 |
+| `npu+cpu` | 856 → 585 (1,46×) | 91,05 | 841 → 569 (1,48×) | 68,87 |
+| `npu-all+cpu` | 871 → 569 (1,53×) | 91,21 | 917 → 571 (1,61×) | 68,04 |
+
+- `npu+gpu` è ora a **1,39×** il tempo della GPU nativa (prima 3,5×) ed è
+  **1,64× più veloce della CPU nativa**.
+- Con backward su CPU il guadagno è minore (1,5×): il backward della CPU, non
+  toccato dalla modifica, domina il passo; restano 1,3× più lente della CPU nativa.
+- Valutazione del test set: da 93-113 s a ~20 s (GPU) e ~46 s (CPU).
+- CNN piccole in `npu-all+*`: 1,4-2,2× più veloci, accuratezza invariata.
+- Il pipelining ora è più lento del sequenziale e perde 0,9-1,3 punti.
+
+### Seed (ResNet-18, CIFAR-10)
+
+| Configurazione | seed 0 / 1 / 2 | media ± dev. std | s/epoca |
+|---|---|---:|---:|
+| `gpu` | 91,02 / 90,63 / 90,92 | 90,86 ± 0,20 | 201 ± 4 |
+| `npu+gpu` | 90,93 / 90,70 / 90,78 | 90,80 ± 0,12 | 290 ± 18 |
+
+La differenza di accuratezza (0,06 punti) è inferiore alla variabilità tra seed.
+
+### Energia (a batteria, 100 passi, seconda epoca)
+
+| Configurazione | s/passo | potenza (W) | J/passo | test set (s) | test set (J) |
+|---|---:|---:|---:|---:|---:|
+| `gpu` | 0,506 | 43,5 | 21,6 | 6,8 | 185 |
+| `npu+gpu` | 0,681 | 42,3 | 28,2 | 17,7 | 656 |
+| `cpu` | 1,144 | 44,2 | 50,1 | 26,9 | 1104 |
+| `npu+cpu` | 1,370 | 43,6 | 58,7 | 42,1 | 1702 |
+
+La potenza di sistema è quasi uguale in tutte le configurazioni (42-44 W): il
+SoC lavora al suo limite di potenza qualunque unità sia attiva, quindi l'energia
+segue il tempo. Rispetto al training nativo sullo stesso dispositivo, usare la NPU
+costa +31% (`npu+gpu`) e +17% (`npu+cpu`) di energia per passo; rispetto alla CPU
+nativa, `npu+gpu` consuma 1,8× meno energia per passo.
+
+### Ablazione dello zero-copy (100 passi a regime)
+
+| Configurazione | s/passo | test set (s) | NPU % | GPU % | CPU % |
+|---|---:|---:|---:|---:|---:|
+| `npu+gpu` (zero-copy) | 0,735 | 20,1 | 23 | 73 | 17 |
+| `npu+gpu-nozc` (copie via host) | 1,137 | 46,6 | 14 | 62 | 47 |
+
+Lo zero-copy da solo vale 1,55× sul passo e 2,3× sulla valutazione; la loss è
+identica fino all'ultima cifra (stessi calcoli, cambia solo il trasporto).
 
 ## 7. Quale set-up usare oggi
 
