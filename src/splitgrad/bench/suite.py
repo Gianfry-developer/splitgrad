@@ -66,7 +66,7 @@ _CONFIG_ORDER = [
     "npu-all+gpu", "npu-all+gpu+eltwise", "npu-all+cpu",
 ]  # fmt: skip
 # Opt-in (--configs ...): measure splitgrad's interception overhead without the NPU.
-_OPTIONAL_CONFIGS = ("gpu-intercepted", "cpu-intercepted")
+_OPTIONAL_CONFIGS = ("gpu-intercepted", "cpu-intercepted", "npu+gpu-nozc")
 
 
 def build_jobs(suite: str, datasets=None, models=None, configs=None, epochs=None) -> list[Job]:

@@ -48,6 +48,7 @@ class HardwareConfig:
     min_flops: int | None = None  # npu only; None = backend default (break-even)
     pipelined: bool = False
     elementwise: frozenset[str] = field(default_factory=frozenset)
+    zero_copy: bool = True  # npu + GPU: NPU buffers mapped into the GPU (convolutions)
 
     @property
     def needs_npu(self) -> bool:
@@ -66,6 +67,7 @@ class HardwareConfig:
             "min_flops": "default" if self.min_flops is None else str(self.min_flops),
             "pipelined": str(self.pipelined),
             "elementwise": ",".join(sorted(self.elementwise)) or "none",
+            "zero_copy": str(self.zero_copy),
         }
 
 
@@ -116,6 +118,11 @@ CONFIGS: dict[str, HardwareConfig] = {
         HardwareConfig(
             "npu+gpu-pipelined", "npu+gpu with forward k+1 overlapped with backward k",
             "npu", "cuda", "ironenv", pipelined=True,
+        ),
+        HardwareConfig(
+            "npu+gpu-nozc", "npu+gpu with NPU buffers copied through host memory instead "
+            "of mapped into the GPU (ablation of the zero-copy convolution path)",
+            "npu", "cuda", "ironenv", zero_copy=False,
         ),
         HardwareConfig(
             "sim+gpu", "NPU numerics emulated on the GPU (bf16 inputs), to separate "

@@ -58,6 +58,9 @@ class NpuBackend(Backend):
         cache_weights: skip re-uploading a right-hand matrix that is already
             on the NPU (weights between optimizer steps, recurrent weights
             across time steps).
+        conv_zero_copy: let the GPU write convolution blocks straight into the
+            NPU buffers (PyTorch ROCm on an APU); False copies through host
+            memory (ablation).
 
     Batched products (``bmm``, attention) run as one launch per chunk of
     matrices (``batched_matmul`` design). Element-wise GELU / softmax /
@@ -76,6 +79,7 @@ class NpuBackend(Backend):
         n_cols: int = 8,
         min_flops: int = NPU_BREAK_EVEN_FLOPS,
         cache_weights: bool = True,
+        conv_zero_copy: bool = True,
     ) -> None:
         if not self.is_available():
             raise RuntimeError(
@@ -86,6 +90,7 @@ class NpuBackend(Backend):
 
         self.min_flops = min_flops
         self.cache_weights = cache_weights
+        self.conv_zero_copy = conv_zero_copy
         self._matmul = NpuMatmul(TileConfig(n_cols=n_cols))
         self._eltwise = None  # NpuElementwise, created on first use
         self._conv = None  # NpuConv2d, created on first use
@@ -171,7 +176,7 @@ class NpuBackend(Backend):
         if self._conv is None:
             from splitgrad.kernels.conv import NpuConv2d
 
-            self._conv = NpuConv2d(n_cols=self._matmul.tiles.n_cols)
+            self._conv = NpuConv2d(n_cols=self._matmul.tiles.n_cols, zero_copy=self.conv_zero_copy)
         key = ("conv2d", *x.shape, *weight.shape, *stride, *padding, *dilation)
         return self._with_fallback(
             "conv2d",
