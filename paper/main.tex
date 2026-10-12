@@ -32,7 +32,7 @@
 \maketitle
 
 \begin{abstract}
-Neural processing units (NPUs) are now integrated in consumer laptop processors, but they are designed and exposed for inference. This work investigates whether such an NPU can contribute to \emph{training}, by splitting every training step across devices: the forward pass is executed on the NPU in bfloat16, while the loss, the backward pass and the optimizer run on the integrated GPU (or the CPU) in float32, and the updated weights are sent back to the NPU. The idea is implemented in \textbf{splitgrad}, an open-source framework built on PyTorch, in which the forward matrix multiplications of arbitrary models (MLPs, CNNs, LSTMs, Transformers, ResNet-18) are intercepted below autograd and dispatched to an AMD XDNA~2 NPU programmed with IRON/MLIR-AIE and launched directly through XRT. Twelve hardware configurations are evaluated on MNIST, Fashion-MNIST, CIFAR-10 and CIFAR-100 with full training and test sets (108 runs, logged with MLflow). The results show that the bfloat16 NPU forward pass is numerically sufficient: final test accuracy matches float32 training within $\pm0.3$ points on every completed workload, except for a pipelined variant that uses one-step-stale weights. Throughput, however, does not improve on any measured workload: small models never exceed the profitability threshold of an NPU call, and on ResNet-18 the NPU-forward configuration was initially $3.5\times$ slower than native GPU training. The bottleneck was located in the data path rather than in the NPU, which was active only 12--15\% of the time. A dedicated convolution path (bfloat16 im2col, image-aligned blocks, double buffering, per-layer tile selection and zero-copy GPU access to NPU buffers on a unified-memory APU) reduces the ResNet-18 forward pass from 1032~ms to 274~ms and the training step from 1.72~s to 0.75~s, bringing NPU-assisted training to $1.5\times$ the time of native GPU training. The limitations, a driver-level coherence hazard found along the way, and ablation studies are reported in detail.
+Neural processing units (NPUs) are now integrated in consumer laptop processors, but they are designed and exposed for inference. This work investigates whether such an NPU can contribute to \emph{training}, by splitting every training step across devices: the forward pass is executed on the NPU in bfloat16, while the loss, the backward pass and the optimizer run on the integrated GPU (or the CPU) in float32, and the updated weights are sent back to the NPU. The idea is implemented in \textbf{splitgrad}, an open-source framework built on PyTorch, in which the forward matrix multiplications of arbitrary models (MLPs, CNNs, LSTMs, Transformers, ResNet-18) are intercepted below autograd and dispatched to an AMD XDNA~2 NPU programmed with IRON/MLIR-AIE and launched directly through XRT. Twelve hardware configurations are evaluated on MNIST, Fashion-MNIST, CIFAR-10 and CIFAR-100 with full training and test sets (108 runs in a first suite and 30 in a follow-up campaign, all logged with MLflow). The results show that the bfloat16 NPU forward pass is numerically sufficient: final test accuracy matches float32 training within $\pm0.3$ points on every completed workload, except for a pipelined variant that uses one-step-stale weights. Throughput, however, does not improve on any measured workload: small models never exceed the profitability threshold of an NPU call, and on ResNet-18 the NPU-forward configuration was initially $3.5\times$ slower than native GPU training. The bottleneck was located in the data path rather than in the NPU, which was active only 12--15\% of the time. A dedicated convolution path (bfloat16 im2col, image-aligned blocks, double buffering, per-layer tile selection and zero-copy GPU access to NPU buffers on a unified-memory APU) reduces the ResNet-18 forward pass from 1032~ms to 274~ms and the training time per epoch by $2.5\times$ (from 672~s to 272~s), bringing NPU-assisted training to $1.4\times$ the time of native GPU training with the same accuracy over three seeds ($90.80\pm0.12\%$ against $90.86\pm0.20\%$ on CIFAR-10). Measurements on battery show that the system draws about the same power in every configuration (42--44~W), so on this platform the NPU-assisted configurations consume more energy per training step than the native ones. The limitations, a driver-level coherence hazard found along the way, and ablation studies are reported in detail.
 \end{abstract}
 
 \section{Introduction}
@@ -143,7 +143,7 @@ Configuration & Forward products & Backward + optimizer \\
 \label{sec:results}
 
 \subsection{Numerical fidelity of the bfloat16 NPU forward pass}
-Table~\ref{tab:acc} and Fig.~\ref{fig:accdelta} report the final test accuracy. On every completed workload, the configurations whose forward pass runs on the NPU reach the accuracy of float32 training within $\pm0.3$ points, which is within the variation observed between the float32 CPU and GPU baselines themselves (single seed). The bfloat16 emulation on the GPU (\cfg{sim+gpu}) behaves in the same way, which indicates that the differences are due to rounding and not to the hardware. ResNet-18 runs that use the NPU were stopped by the 3-hour timeout after 10--14 of 15 epochs; compared at equal epochs (Fig.~\ref{fig:curves}), they lie within $\pm1$ point of the baselines. The only configuration that departs systematically is the pipelined one, whose one-step-stale forward weights cost 1.5 points on the CIFAR-10 Transformer and 1.2--2.1 points on ResNet-18 at equal epochs.
+Table~\ref{tab:acc} and Fig.~\ref{fig:accdelta} report the final test accuracy. On every completed workload, the configurations whose forward pass runs on the NPU reach the accuracy of float32 training within $\pm0.3$ points, which is within the variation observed between the float32 CPU and GPU baselines themselves (single seed). The bfloat16 emulation on the GPU (\cfg{sim+gpu}) behaves in the same way, which indicates that the differences are due to rounding and not to the hardware. ResNet-18 runs that use the NPU were stopped by the 3-hour timeout after 10--14 of 15 epochs; compared at equal epochs (Fig.~\ref{fig:curves}), they lie within $\pm1$ point of the baselines. In the follow-up campaign of Section~\ref{sec:conv}, where every run completed its 15 epochs, the final accuracies of the non-pipelined NPU configurations are within 0.7 points of the float32 baselines (Table~\ref{tab:convv2}). The only configuration that departs systematically is the pipelined one, whose one-step-stale forward weights cost 1.5 points on the CIFAR-10 Transformer and 1.2--2.1 points on ResNet-18 at equal epochs.
 
 \begin{table}[t]
 \centering\scriptsize
@@ -208,7 +208,7 @@ Since the data path, and not the NPU, dominated the ResNet-18 forward pass, a de
 
 \paragraph{A coherence hazard.} With zero-copy enabled, about 1\% of the outputs were wrong on the first call of every new buffer set, while all later calls were correct and the input buffers, read back afterwards, held the expected data. The error persisted when the inputs were written by the CPU instead of the GPU, and disappeared when one throw-away launch was issued after registration. It was therefore attributed to the interaction between \texttt{hipHostRegister} and the first NPU access to the buffer, and a warm-up launch per buffer set was added. The explanation at driver level is left open; the workaround is covered by tests on freshly allocated buffers for every shape.
 
-\paragraph{Effect.} The ResNet-18 forward pass (inference, batch 128) drops from 1032~ms to 274~ms (Fig.~\ref{fig:breakdown}) with unchanged numerical error (maximum absolute difference to the native GPU result 0.013--0.015, as before). In training (ResNet-18, CIFAR-10, steady state, Table~\ref{tab:after}), one step takes 0.75~s with \cfg{npu+gpu}, against 1.72~s before and 0.50~s on the native GPU; evaluation of the test set drops from 97~s to 19~s.
+\paragraph{Effect on the forward pass.} The ResNet-18 forward pass (inference, batch 128) drops from 1032~ms to 274~ms (Fig.~\ref{fig:breakdown}) with unchanged numerical error (maximum absolute difference to the native GPU result 0.013--0.015, as before).
 
 \begin{figure}[t]
 \centering
@@ -217,44 +217,80 @@ Since the data path, and not the NPU, dominated the ResNet-18 forward pass, a de
 \label{fig:breakdown}
 \end{figure}
 
+\subsection{Effect on training: follow-up campaign}
+All experiments affected by the convolution path were repeated with full training and test sets, 15 epochs, a 5-hour timeout and the same hyper-parameters, from a single clean commit recorded with every run: ResNet-18 on CIFAR-10 and CIFAR-100 in the five NPU configurations, the small CNNs in the \cfg{npu-all} configurations (the only ones in which their convolutions reach the NPU), and the native \cfg{gpu} and \cfg{cpu} baselines on CIFAR-10 again, as a control for differences between sessions. All 30 runs completed.
+
+\begin{table}[t]
+\centering\scriptsize
+\setlength{\tabcolsep}{4pt}
+\caption{ResNet-18, mean training time per epoch (s) with the generic data path (first suite) and with the streamed zero-copy convolution path (follow-up campaign), speed-up, and final test accuracy (\%) of the follow-up runs (15 epochs, all completed). Native baselines were re-run on CIFAR-10 only, as a control: their times agree within 2\%.}
+\label{tab:convv2}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+& \multicolumn{4}{c}{CIFAR-10} & \multicolumn{4}{c}{CIFAR-100} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Configuration & before & after & speed-up & acc. & before & after & speed-up & acc. \\
+\midrule
+\input{figures/table_conv_v2.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/resnet_before_after.pdf}
+\caption{ResNet-18 training time per epoch before and after the convolution path. Dashed and dotted lines: native GPU and native CPU training.}
+\label{fig:beforeafter}
+\end{figure}
+
+Table~\ref{tab:convv2} and Fig.~\ref{fig:beforeafter} summarize the outcome. With a GPU training device, the epoch time drops by $2.2$--$2.5\times$ in every NPU configuration, to 269--306~s; \cfg{npu+gpu} takes $1.39\times$ the time of native GPU training (272~s against 196~s, same session) and is $1.64\times$ faster than native CPU training. With a CPU training device the gain is $1.5$--$1.6\times$ (from 841--917~s to 569--585~s), because the CPU backward pass, which the convolution path does not touch, dominates the step; these configurations remain slower than native CPU training ($1.28$--$1.31\times$). Evaluation of the test set, which only consists of forward passes with large batches, drops from 93--113~s to 20~s with a GPU and to 46--47~s with a CPU. The small CNNs in \cfg{npu-all+gpu} and \cfg{npu-all+cpu} become $1.4$--$2.2\times$ faster per epoch with unchanged accuracy (98.88\% on MNIST, 90.70--90.73\% on Fashion-MNIST, 69.39--69.58\% on CIFAR-10).
+
+\paragraph{Variability over seeds.} ResNet-18 on CIFAR-10 was trained with three seeds in \cfg{gpu} and \cfg{npu+gpu} (Table~\ref{tab:seeds}). The difference in mean final accuracy (0.06 points) is smaller than the standard deviation over seeds of either configuration, which supports the conclusion that the bfloat16 NPU forward pass does not affect accuracy on this task. The epoch time of \cfg{npu+gpu} varies more between runs ($\pm6\%$) than that of the native GPU ($\pm2\%$).
+
 \begin{table}[t]
 \centering\footnotesize
-\caption{ResNet-18 on CIFAR-10 after the convolution path: steady-state time of the second epoch on 100 training batches, and evaluation of the full test set (10\,000 images). ``Before'' values are the per-batch means of the full benchmark.}
-\label{tab:after}
-\begin{tabular}{@{}lrrrr@{}}
+\caption{ResNet-18 on CIFAR-10, three seeds: final test accuracy (\%) and training time per epoch (s), mean $\pm$ sample standard deviation.}
+\label{tab:seeds}
+\begin{tabular}{@{}lccccc@{}}
 \toprule
-& \multicolumn{2}{c}{s / training step} & \multicolumn{2}{c}{test set (s)} \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-5}
-Configuration & before & after & before & after \\
+Configuration & seed 0 & seed 1 & seed 2 & accuracy & s / epoch \\
 \midrule
-\cfg{gpu} (reference) & 0.49 & 0.50 & 11.0 & 6.2 \\
-\cfg{npu+gpu} & 1.72 & 0.75 & 97.0 & 19.4 \\
-\cfg{npu+gpu-pipelined} & 1.73 & 0.75 & 95.0 & 20.5 \\
-\cfg{npu-all+gpu} & 1.83 & 0.76 & 100.6 & 20.6 \\
-\cfg{cpu} (reference) & 1.17 & 1.48$^{\dagger}$ & 26.9 & 31.4 \\
-\cfg{npu+cpu} & 2.19 & 1.59 & 113.4 & 50.6 \\
-\cfg{npu-all+cpu} & 2.23 & 1.53 & 106.1 & 48.1 \\
+\input{figures/table_seeds.tex}
 \bottomrule
-\multicolumn{5}{@{}l}{\scriptsize $^{\dagger}$ The CPU reference was 27\% slower in this session than in the full benchmark; see Section~\ref{sec:limits}.}
+\end{tabular}
+\end{table}
+
+\subsection{Energy}
+\label{sec:energy}
+System power is exposed by Windows only on battery, as the discharge rate of the battery; no sensor for the NPU alone is available. ResNet-18 on CIFAR-10 was therefore run on battery (charged to 100\%, display on, no other load) for two epochs of 100 training steps in four configurations, and the second epoch was measured (Table~\ref{tab:energy}). The average system power is nearly the same in all configurations (42.3--44.2~W), which suggests that the SoC runs at its sustained power limit regardless of which engines are busy. Energy per step is therefore proportional to time: the NPU-assisted configurations consume 31\% (\cfg{npu+gpu}) and 17\% (\cfg{npu+cpu}) more energy per training step than native training on the same device, and $3.5\times$ and $1.5\times$ more energy for evaluation. On this platform and with this data path, offloading the forward pass to the NPU does not reduce power; it only moves work between engines that share one power budget.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{ResNet-18 on CIFAR-10 on battery: time per training step, average system power during training, energy per training step, and time and energy for one evaluation of the test set (10\,000 images). Second epoch of a 2-epoch run on 100 training batches.}
+\label{tab:energy}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Configuration & s / step & power (W) & J / step & test set (s) & test set (J) \\
+\midrule
+\input{figures/table_energy.tex}
+\bottomrule
 \end{tabular}
 \end{table}
 
 \soanote{
-\textbf{Come leggere il risultato rispetto allo SoA.} Dopo l'ottimizzazione, il training con forward su NPU è a $1.5\times$ dal training nativo su GPU (prima $3.5\times$). Rösti \& Franz riportano invece uno speed-up ($1.7\times$), ma rispetto a un baseline CPU fp32 non ottimizzato: con baseline equivalente (CPU, \cfg{cpu} = 1.17--1.48~s/step) splitgrad \cfg{npu+gpu} (0.75~s/step) risulta 1.6--2.0$\times$ più veloce della CPU, cioè nello stesso ordine di grandezza. È onesto presentarlo così: \emph{vs CPU sì, vs GPU nativa no}. Lo zero-copy GPU$\leftrightarrow$NPU su APU è, per quanto trovato, nuovo in letteratura (Rösti \& Franz lo citano come future work). Il problema di coerenza al primo lancio dopo \texttt{hipHostRegister} non risulta documentato: vale la pena segnalarlo ad AMD (issue su GitHub di XRT/ROCm) e citarlo.
-}
+\textbf{Come leggere il risultato rispetto allo SoA.} Con run complete (15 epoche, campagna di follow-up) il training con forward su NPU è a $1.39\times$ dal training nativo su GPU (prima $3.5\times$) e \textbf{$1.64\times$ più veloce della CPU nativa} (272 contro 446~s/epoca). Rösti \& Franz riportano $1.7\times$ rispetto a un baseline CPU fp32 non ottimizzato (llm.c): rispetto alla CPU, splitgrad è quindi nello stesso ordine di grandezza, ma contro un baseline molto più forte (PyTorch + MKL). È onesto presentarlo così: \emph{vs CPU sì, vs GPU nativa no}. Sull'energia la differenza con Rösti \& Franz è netta: loro misurano $1.4\times$ di efficienza a batteria rispetto alla CPU; qui, rispetto a training nativi sullo stesso dispositivo, l'efficienza peggiora (+17\% / +31\% di energia per passo), perché la potenza di sistema resta a 42--44~W in ogni configurazione. Se si confronta \cfg{npu+gpu} con la CPU nativa, invece, l'energia per passo è $1.8\times$ più bassa (28.2 contro 50.1~J): vale la pena dirlo, perché è il confronto omologo al loro. Lo zero-copy GPU$\leftrightarrow$NPU su APU è, per quanto trovato, nuovo in letteratura (Rösti \& Franz lo citano come future work) e vale da solo $1.55\times$ sul passo di training (Appendice). Il problema di coerenza al primo lancio dopo \texttt{hipHostRegister} non risulta documentato: vale la pena segnalarlo ad AMD (issue su GitHub di XRT/ROCm) e citarlo.}
 
 \section{Discussion and limitations}
 \label{sec:limits}
 
-\paragraph{Why the NPU does not win yet.} Three factors combine. (i) The GEMM design used is general but far from the NPU's capability: 0.45--1.9~TFLOPS on the shapes of this study, whereas up to 14.71~TOPS in bfloat16 have been reported on XDNA~2 with optimized designs~\cite{taka2025gemm}. (ii) Even after the convolution path, the GPU-side im2col, the copies and the synchronizations take about half of the forward time, and the native MIOpen forward pass (79--103~ms) remains faster than the NPU computation alone (255~ms with the default tiles; the selected tiles are 1.4--1.6$	imes$ faster, Appendix~
-ef{app:tiles}). With a CPU training device the gain is smaller (2.19 to 1.59~s per step), because the CPU backward pass dominates the step. (iii) The forward pass is only about one sixth of a ResNet-18 training step on this GPU; even an infinitely fast forward pass would bound the gain at roughly $1.2\times$, and NPU activity slows down the GPU backward pass by 20--40\% through shared memory and power.
+\paragraph{Why the NPU does not win yet.} Three factors combine. (i) The GEMM design used is general but far from the NPU's capability: 0.45--1.9~TFLOPS on the shapes of this study, whereas up to 14.71~TOPS in bfloat16 have been reported on XDNA~2 with optimized designs~\cite{taka2025gemm}. (ii) Even after the convolution path, the GPU-side im2col, the copies and the synchronizations take about half of the forward time, and the native MIOpen forward pass (79--103~ms) remains faster than the NPU computation alone (255~ms with the default tiles; the selected tiles are 1.4--1.6$\times$ faster, Appendix~\ref{app:tiles}). With a CPU training device the gain is smaller ($1.5\times$ per epoch), because the CPU backward pass dominates the step. (iii) The forward pass is only about one sixth of a ResNet-18 training step on this GPU; even an infinitely fast forward pass would bound the gain at roughly $1.2\times$, and NPU activity slows down the GPU backward pass by 20--40\% through shared memory and power.
 
-\paragraph{Pipelining.} After the convolution path, the pipelined variant is no faster than the sequential one (0.75~s/step in both cases), because the GPU kernels of the zero-copy path and the device-wide synchronizations issued by the forward worker serialize with the backward pass on the same GPU queue. Separate streams and stream-level synchronization are required to recover the overlap. The staleness cost (1.2--2.1 points on CIFAR at equal epochs) would also have to be addressed, for instance with delay compensation~\cite{zheng2017dcasgd}.
+\paragraph{Pipelining.} After the convolution path, the pipelined variant is slower than the sequential one (292 and 306~s per epoch against 272 and 269~s) and less accurate ($-0.9$ and $-1.3$ points on CIFAR-10 and CIFAR-100), because the GPU kernels of the zero-copy path and the device-wide synchronizations issued by the forward worker serialize with the backward pass on the same GPU queue, while the one-step-stale weights still cost accuracy. Separate streams with stream-level synchronization are required to recover the overlap, and the staleness would have to be compensated, for instance with delay compensation~\cite{zheng2017dcasgd}.
 
-\paragraph{Threats to validity.} All results come from a single machine, a single seed per run and AC power; energy could not be measured, because Windows exposes system power only on battery and no power sensor for the NPU, so the most likely advantage of an NPU (energy efficiency) is not assessed. Twelve ResNet-18 runs were stopped by the timeout; their per-epoch data are valid but their final accuracies are not comparable with completed runs. Timing variance between sessions was observed (the CPU reference was 27\% slower in the post-optimization session). Utilization counters measure the fraction of time an engine is busy, not the fraction of its peak throughput. The zero-copy path depends on PyTorch ROCm; other GPU stacks fall back to host copies. The warm-up workaround is empirical. Only image classification was evaluated; language models and longer sequences, where products are larger, were not.
+\paragraph{Threats to validity.} All results come from a single machine. Three seeds were run only for ResNet-18 on CIFAR-10 in \cfg{gpu} and \cfg{npu+gpu}; every other result comes from a single seed, so accuracy differences below about 0.3 points (0.2 for ResNet-18) are not significant. Energy was measured as whole-system power from the battery discharge rate, over 100 training steps per configuration: it includes the display and idle components, and no NPU-only figure is available. In the first suite, twelve ResNet-18 runs were stopped by the 3-hour timeout; their per-epoch data are valid but their final accuracies are not comparable with completed runs, which is why the follow-up campaign repeated them with a 5-hour timeout. Timing varies between runs and sessions: $\pm6\%$ for \cfg{npu+gpu} over three seeds, and a CPU reference measured 27\% slower in one short session (not used for any reported ratio). Utilization counters measure the fraction of time an engine is busy, not the fraction of its peak throughput. The zero-copy path depends on PyTorch ROCm; other GPU stacks fall back to host copies. The warm-up workaround is empirical. Only image classification was evaluated; language models and longer sequences, where products are larger, were not.
 
 \section{Conclusion and future work}
-splitgrad shows that the forward pass of a training step can be executed on a consumer NPU in bfloat16, for arbitrary PyTorch models, without loss of accuracy, while the backward pass and optimizer run in float32 on the integrated GPU or the CPU. On the evaluated platform and workloads this does not make training faster than native GPU training, but the gap on ResNet-18 was reduced from $3.5\times$ to $1.5\times$ by restructuring the data path around the unified memory of the APU. The most promising directions are: a state-of-the-art bfloat16 GEMM or a native convolution design on the AIE array; fully asynchronous pipelining on separate GPU streams with staleness compensation; a calibration of the offload threshold against the actual training device; energy measurements on battery; and forward-only training methods (zeroth-order optimization~\cite{malladi2023mezo}, Forward-Forward~\cite{hinton2022forwardforward}), in which the NPU could carry the whole training computation.
+splitgrad shows that the forward pass of a training step can be executed on a consumer NPU in bfloat16, for arbitrary PyTorch models, without loss of accuracy, while the backward pass and optimizer run in float32 on the integrated GPU or the CPU. On the evaluated platform and workloads this does not make training faster than native GPU training, but the gap on ResNet-18 was reduced from $3.5\times$ to $1.4\times$ by restructuring the data path around the unified memory of the APU, and NPU-assisted training with a GPU backward pass became $1.6\times$ faster than native CPU training. On battery, the system power stays at the same level in every configuration, so no energy saving was observed with respect to native training on the same device. The most promising directions are: a state-of-the-art bfloat16 GEMM or a native convolution design on the AIE array; fully asynchronous pipelining on separate GPU streams with staleness compensation; a calibration of the offload threshold against the actual training device; finer-grained energy measurements (per engine); and forward-only training methods (zeroth-order optimization~\cite{malladi2023mezo}, Forward-Forward~\cite{hinton2022forwardforward}), in which the NPU could carry the whole training computation.
 
 \paragraph{Code availability.} The code, the benchmark harness and the raw results are available from the author (repository to be made public upon publication).
 
@@ -330,6 +366,21 @@ Native MIOpen convolution & 91--103 & 3.2--3.4 \\
 \end{table}
 Remaining cost in the zero-copy path for the single convolution above: im2col 5.2~ms, NPU computation about 13~ms (overlapped), GPU-side block copies and synchronizations.
 
+\subsection{Zero-copy in training}
+The configuration \cfg{npu+gpu-nozc} uses the same convolution path as \cfg{npu+gpu} but copies the operand blocks and results through host memory instead of mapping the NPU buffers into the GPU. Both runs process the same 100 training batches twice; the second epoch is reported. The loss is identical to the last digit, which confirms that the two paths compute the same values.
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Configuration & s / step & test set (s) & NPU \% & GPU \% & CPU \% & loss \\
+\midrule
+\input{figures/table_zero_copy.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+Zero-copy alone makes the training step $1.55\times$ faster and the evaluation $2.3\times$ faster, and it frees the CPU (17\% against 47\% average utilization).
+
 \subsection{Correctness of the first launch after buffer registration}
 Six convolution shapes on freshly allocated buffers, maximum absolute error with respect to the bfloat16 reference (correct results are below $10^{-5}$):
 \begin{table}[h]
@@ -384,6 +435,6 @@ Config. & MLP & CNN & LSTM & ViT & CNN & ViT & CNN & ViT & RN-18 & RN-18 \\
 
 \section{Reproducibility}
 \label{app:repro}
-Every number in the paper is produced by the benchmark harness of the repository (\texttt{python -m splitgrad.bench.suite --suite standard}), exported from the MLflow store to \texttt{paper/data/runs.json}; figures and tables are regenerated by \texttt{python paper/make\_figures.py}. Microbenchmarks are in \texttt{benchmarks/}; the per-stage profiles of Section~\ref{sec:conv} were collected with instrumented copies of the runtime and are described in ADR~0010 of the repository.
+Every number in the paper is produced by the benchmark harness of the repository (\texttt{python -m splitgrad.bench.suite --suite standard}), exported from the MLflow store to \texttt{paper/data/runs.json} (first suite) and \texttt{paper/data/runs\_conv\_v2.json} (follow-up campaign, run with \texttt{benchmarks/campaign\_conv\_v2.py}; every run records the git commit it was produced from); figures and tables are regenerated by \texttt{python paper/make\_figures.py}. Microbenchmarks are in \texttt{benchmarks/}; the per-stage profiles of Section~\ref{sec:conv} were collected with instrumented copies of the runtime and are described in ADR~0010 of the repository.
 
 \end{document}

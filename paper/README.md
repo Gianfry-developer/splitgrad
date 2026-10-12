@@ -18,9 +18,8 @@ Su questa macchina non c'è LaTeX. Due strade:
 
 - Rimuovere tutti i riquadri arancioni `\soanote{...}` (note per te sul confronto
   con lo stato dell'arte) e la definizione `soabox` nel preambolo.
-- Decidere se rieseguire le run ResNet-18 con il nuovo percorso delle convoluzioni
-  (oggi la Tabella "after" usa misure a regime su 100 batch).
-- Aggiungere più seed (almeno 3) per le configurazioni principali.
-- Misure di energia a batteria.
+- Fatto: campagna conv-v2 (run complete, 3 seed per gpu e npu+gpu, energia a batteria,
+  ablazione zero-copy), dati in data/runs_conv_v2.json.
+- Possibile: 3 seed anche per le altre configurazioni e per CIFAR-100.
 - Rendere pubblico il repository e aggiornare "Code availability".
 - Categoria arXiv suggerita: cs.LG (secondaria cs.AR / cs.DC).

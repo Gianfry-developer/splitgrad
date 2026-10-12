@@ -159,3 +159,95 @@ def acc(r):
     tex_table(None, lambda r: f"{s_per_epoch(r):.1f}"), encoding="utf-8"
 )
 print("figures and tables written to", FIG)
+
+
+# == conv-v2 campaign (streamed zero-copy convolution path) ===========================
+V2 = json.loads((HERE / "data" / "runs_conv_v2.json").read_text(encoding="utf-8"))
+
+
+def v2(suite, dataset, model, config):
+    return next(r for r in V2 if (r["suite"], r["dataset"], r["model"], r["config"]) ==
+                (suite, dataset, model, config))  # fmt: skip
+
+
+def mean_epoch(r, key="epoch_train_time_s"):
+    h = r["hist"][key]
+    return sum(h) / len(h)
+
+
+V2_CONFIGS = ["npu+gpu", "npu+gpu-pipelined", "npu-all+gpu", "npu+cpu", "npu-all+cpu"]
+
+# -- Fig: ResNet-18 time per epoch, generic path vs streamed path -----------------------
+fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.4), sharey=True)
+for ax, d, title in zip(axes, ("cifar10", "cifar100"), ("CIFAR-10", "CIFAR-100"), strict=True):
+    xs = np.arange(len(V2_CONFIGS))
+    before = [s_per_epoch(IDX[(d, "resnet18", c)]) for c in V2_CONFIGS]
+    after = [mean_epoch(v2("conv-v2", d, "resnet18", c)) for c in V2_CONFIGS]
+    ax.bar(xs - 0.2, before, 0.4, label="generic path", color="#bbbbbb")
+    ax.bar(xs + 0.2, after, 0.4, label="streamed zero-copy path", color="#2b7bba")
+    ax.axhline(s_per_epoch(IDX[(d, "resnet18", "gpu")]), color="black", ls="--", lw=0.8)
+    ax.axhline(s_per_epoch(IDX[(d, "resnet18", "cpu")]), color="black", ls=":", lw=0.8)
+    ax.text(len(V2_CONFIGS) - 0.5, s_per_epoch(IDX[(d, "resnet18", "gpu")]) + 12,
+            "native GPU", fontsize=6, ha="right")  # fmt: skip
+    ax.text(len(V2_CONFIGS) - 0.5, s_per_epoch(IDX[(d, "resnet18", "cpu")]) + 12,
+            "native CPU", fontsize=6, ha="right")  # fmt: skip
+    ax.set_xticks(xs, V2_CONFIGS, rotation=25, ha="right")
+    ax.set_title(f"ResNet-18, {title}")
+    ax.grid(axis="y", alpha=0.3)
+axes[0].set_ylabel("training time per epoch (s)")
+axes[0].legend(fontsize=6, frameon=False, loc="upper left")
+fig.tight_layout()
+fig.savefig(FIG / "resnet_before_after.pdf")
+fig.savefig(FIG / "resnet_before_after.png", dpi=200)
+plt.close(fig)
+
+# -- Tables -----------------------------------------------------------------------------
+rows = []
+for c in ["gpu", "cpu", *V2_CONFIGS]:
+    cells = [rf"\texttt{{{c}}}"]
+    for d in ("cifar10", "cifar100"):
+        old = s_per_epoch(IDX[(d, "resnet18", c)])
+        try:
+            new_run = v2("conv-v2", d, "resnet18", c)
+        except StopIteration:
+            new_run = None  # native baselines re-run on CIFAR-10 only
+        new = mean_epoch(new_run) if new_run else None
+        acc = 100 * (new_run or IDX[(d, "resnet18", c)])["hist"]["test_acc"][-1]
+        cells += [f"{old:.0f}", "--" if new is None else f"{new:.0f}",
+                  "--" if new is None else rf"{old / new:.2f}$\times$", f"{acc:.2f}"]  # fmt: skip
+    rows.append(" & ".join(cells) + r" \\")
+(FIG / "table_conv_v2.tex").write_text("\n".join(rows), encoding="utf-8")
+
+seed_rows = []
+for c in ("gpu", "npu+gpu"):
+    runs = [v2(s, "cifar10", "resnet18", c) for s in ("conv-v2", "conv-v2-seed1", "conv-v2-seed2")]
+    accs = np.array([100 * r["hist"]["test_acc"][-1] for r in runs])
+    times = np.array([mean_epoch(r) for r in runs])
+    seed_rows.append(
+        rf"\texttt{{{c}}} & " + " & ".join(f"{a:.2f}" for a in accs)
+        + rf" & {accs.mean():.2f} $\pm$ {accs.std(ddof=1):.2f}"
+        + rf" & {times.mean():.0f} $\pm$ {times.std(ddof=1):.0f} \\"
+    )
+(FIG / "table_seeds.tex").write_text("\n".join(seed_rows), encoding="utf-8")
+
+energy_rows = []
+for c in ("gpu", "npu+gpu", "cpu", "npu+cpu"):
+    h = v2("conv-v2-energy", "cifar10", "resnet18", c)["hist"]
+    t, e, p = h["epoch_train_time_s"][-1], h["train_energy_j"][-1], h["train_power_mean_w"][-1]
+    energy_rows.append(
+        rf"\texttt{{{c}}} & {t / 100:.3f} & {p:.1f} & {e / 100:.1f} & "
+        f"{h['epoch_test_time_s'][-1]:.1f} & {h['test_energy_j'][-1]:.0f} \\\\"
+    )
+(FIG / "table_energy.tex").write_text("\n".join(energy_rows), encoding="utf-8")
+
+zc_rows = []
+for c in ("npu+gpu", "npu+gpu-nozc"):
+    r = v2("conv-v2-ablation", "cifar10", "resnet18", c)
+    h, m = r["hist"], r["last"]
+    zc_rows.append(
+        rf"\texttt{{{c}}} & {h['epoch_train_time_s'][-1] / 100:.3f} & "
+        f"{h['epoch_test_time_s'][-1]:.1f} & {m['train_npu_mean']:.0f} & "
+        f"{m['train_gpu_mean']:.0f} & {m['train_cpu_mean']:.0f} & {h['train_loss'][-1]:.4f} \\\\"
+    )
+(FIG / "table_zero_copy.tex").write_text("\n".join(zc_rows), encoding="utf-8")
+print("conv-v2 figures and tables written")
